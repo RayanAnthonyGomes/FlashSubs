@@ -37,6 +37,8 @@ def read_audio(path, start, length):
                 break
         if not parts:
             return np.zeros(0, np.float32)
+        if first > start:   # the file's audio starts after `start`: fill the gap with silence
+            parts.insert(0, np.zeros(int((first - start) * RATE), np.int16))
         skip = max(0, int((start - first) * RATE))
         audio = np.concatenate(parts)[skip:skip + int(length * RATE)]
         return audio.astype(np.float32) / 32768
@@ -46,7 +48,11 @@ class Video:
     def __init__(self, path):
         self.path = path
         info = os.stat(path)
-        key = f"{path}|{info.st_size}|{info.st_mtime}"
+        with open(path, "rb") as raw:
+            head = raw.read(1 << 16)
+            raw.seek(-(1 << 16), os.SEEK_END)
+            tail = raw.read(1 << 16)
+        key = f"{path}|{info.st_size}|{info.st_mtime}|{hashlib.sha1(head + tail).hexdigest()}"
         self.cache = CACHE / (hashlib.sha1(key.encode()).hexdigest() + ".json")
         with av.open(path) as box:
             self.length = (box.duration or 0) / av.time_base
@@ -90,6 +96,8 @@ class Video:
             ms = round(s * 1000)
             return f"{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02},{ms%1000:03}"
         target = Path(self.path).with_suffix(".srt")
+        if target.exists():
+            return
         try:
             with open(target, "x", encoding="utf-8") as f:   # never overwrite
                 for i, (a, b, text) in enumerate(self.lines, 1):
